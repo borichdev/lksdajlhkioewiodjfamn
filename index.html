@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>borich.dev vpn</title>
+  <link rel="stylesheet" href="styles.css?v=20261222" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button type="button" class="brand" id="brandHome">BORICH.DEV / VPN</button>
+      <div class="step-indicator mono" id="stepIndicator">01 / 04</div>
+      <div class="topbar-right">
+        <button type="button" class="text-btn mono" id="skipBtn" data-i18n="skipToLinks">Прямые ссылки</button>
+        <div class="lang-switch mono" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" data-lang="ru">RU</button>
+          <span class="slash">/</span>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+        </div>
+      </div>
+    </div>
+    <div class="progress-bar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Wizard Flow -->
+    <section id="wizard" class="wizard" aria-live="polite">
+      <!-- 01: Welcome -->
+      <article class="slide active" data-slide="0">
+        <div class="meta-line mono">
+          <span id="metaUser">USER: —</span>
+          <span id="welcomeStatus">ACTIVE</span>
+        </div>
+        <h1 class="display" data-i18n="heroTitle">Подключение VPN.</h1>
+        <p class="lead" data-i18n="heroLead">
+          Пошаговая настройка под ваше устройство с приоритетом на Incy и Happ для автоматического обновления подписок.
+        </p>
+        <div class="rule"></div>
+        <div class="action-row">
+          <button type="button" class="btn btn-solid" id="startBtn" data-i18n="startSetup">Начать настройку →</button>
+          <button type="button" class="btn btn-outline" id="heroCopySubBtn" data-i18n="copySubQuick">Скопировать подписку</button>
+          <button type="button" class="btn btn-outline" id="skipHeroBtn" data-i18n="skipHero">Пропустить к ссылкам</button>
+        </div>
+      </article>
+
+      <!-- 02: Device / OS -->
+      <article class="slide" data-slide="1">
+        <div class="kicker mono" data-i18n="step1Kicker">02 — Устройство</div>
+        <h2 class="title" data-i18n="osTitle">Выберите платформу</h2>
+        <p class="sub" data-i18n="osSub">Система определена автоматически. Можно выбрать любую.</p>
+        <div class="os-list" id="osGrid" role="radiogroup" aria-label="Operating system"></div>
+        <div class="nav-row">
+          <button type="button" class="btn btn-outline" data-nav="prev" data-i18n="back">← Назад</button>
+          <button type="button" class="btn btn-solid" data-nav="next" data-i18n="continue">Далее →</button>
+        </div>
+      </article>
+
+      <!-- 03: Client -->
+      <article class="slide" data-slide="2">
+        <div class="kicker mono" data-i18n="step2Kicker">03 — Клиент</div>
+        <h2 class="title" id="clientTitle">Выберите приложение</h2>
+        <p class="sub" data-i18n="clientSub">В первую очередь рекомендуем Incy: клиент поддерживает автообновляемые подписки.</p>
+        <div class="client-list" id="clientGrid" role="radiogroup" aria-label="VPN client"></div>
+        <div class="nav-row">
+          <button type="button" class="btn btn-outline" data-nav="prev" data-i18n="back">← Назад</button>
+          <button type="button" class="btn btn-solid" data-nav="next" data-i18n="continue">Далее →</button>
+        </div>
+      </article>
+
+      <!-- 04: Import -->
+      <article class="slide" data-slide="3">
+        <div class="kicker mono" data-i18n="step3Kicker">04 — Импорт</div>
+        <h2 class="title" id="readyTitle">Готово к подключению</h2>
+        <p class="sub" id="readySub"></p>
+        <div class="node-table" id="wizardNodes"></div>
+        <div class="panel" id="wizardPanel"></div>
+        <div class="nav-row">
+          <button type="button" class="btn btn-outline" data-nav="prev" data-i18n="back">← Назад</button>
+          <button type="button" class="btn btn-outline" id="toDirectBtn" data-i18n="allLinks">Все ссылки и конфиги</button>
+        </div>
+      </article>
+    </section>
+
+    <!-- Direct Links View -->
+    <section id="directView" class="direct" hidden>
+      <div class="direct-head">
+        <div>
+          <button type="button" class="text-btn mono" id="backToWizard" data-i18n="backToGuide">← Вернуться к гиду</button>
+          <h1 class="title" data-i18n="directTitle">Прямые ссылки и конфиги</h1>
+          <p class="sub" data-i18n="directSub">Incy и Happ с автообновлением, а также AmneziaVPN / AmneziaWG.</p>
+        </div>
+        <div class="meta-col mono">
+          <span id="directUser">—</span>
+          <span id="directExpiry">—</span>
+        </div>
+      </div>
+
+      <div class="rule"></div>
+
+      <!-- Subscriptions first (Incy / Happ) -->
+      <div class="block-label mono" data-i18n="subsLabel">01 / Подписки с автообновлением</div>
+      <div class="panel" id="directSubPanel"></div>
+
+      <!-- Alternative clients (Amnezia) -->
+      <div class="block-label mono" data-i18n="altLabel">02 / Прямые конфигурации</div>
+      <div class="node-table" id="directNodes"></div>
+      <div class="two-col" id="directAltGrid"></div>
+    </section>
+  </main>
+
+  <!-- QR Modal -->
+  <div class="modal" id="qrModal" aria-hidden="true">
+    <div class="modal-backdrop" id="qrBackdrop"></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+      <div class="modal-head">
+        <span class="mono" id="qrTitle">QR</span>
+        <button type="button" class="text-btn mono" id="qrClose" aria-label="Close">ЗАКРЫТЬ ×</button>
+      </div>
+      <div class="qr-frame" id="qrFrame"></div>
+      <p class="muted" id="qrNote"></p>
+      <button type="button" class="btn btn-solid btn-full" id="qrCopyBtn" data-i18n="copy">Скопировать</button>
+    </div>
+  </div>
+
+  <div class="toast mono" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=20261222"></script>
+</body>
+</html>
