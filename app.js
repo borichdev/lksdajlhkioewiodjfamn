@@ -4,10 +4,10 @@ const MOCK_DATA = {
   expiresAt: "2027-01-22",
   channels: [
     {
-      id: "cf",
-      label: "Workers",
+      id: "primary",
+      label: "Personal Cloud",
       badge: "Primary · Hy2 + AWG",
-      url: "https://sub-mirror-demo.example.workers.dev/sub/demo-token-placeholder",
+      url: "https://personal-cloud.example/sub/demo-token-placeholder",
     },
     {
       id: "gist",
@@ -160,7 +160,7 @@ const I18N = {
     continue: "Далее →",
     step3Kicker: "04 — Импорт",
     readyIncy: "Импорт в Incy",
-    readyIncySub: "Workers (основной) отдаёт Hysteria 2 + личный AWG по x-hwid; GitHub Gist — статичный резерв (только Hysteria 2).",
+    readyIncySub: "Personal Cloud (основной) отдаёт Hysteria 2 + личный AWG по x-hwid; GitHub Gist — статичный резерв (только Hysteria 2).",
     readyHapp: "Импорт в Happ",
     readyHappSub: "Выберите канал подписки и откройте в Happ или скопируйте ссылку.",
     readyAmnezia: "Импорт в AmneziaVPN",
@@ -241,7 +241,7 @@ const I18N = {
     continue: "Continue →",
     step3Kicker: "04 — Import",
     readyIncy: "Import into Incy",
-    readyIncySub: "Workers (primary) serves Hysteria 2 + personal AWG via x-hwid; GitHub Gist is a static backup (Hysteria 2 only).",
+    readyIncySub: "Personal Cloud (primary) serves Hysteria 2 + personal AWG via x-hwid; GitHub Gist is a static backup (Hysteria 2 only).",
     readyHapp: "Import into Happ",
     readyHappSub: "Pick a mirror and open directly in Happ or copy the URL.",
     readyAmnezia: "Import into AmneziaVPN",
@@ -311,7 +311,7 @@ const state = {
   os: detectedOs,
   client: CLIENTS_BY_OS[detectedOs][0],
   nodeId: "sierra",
-  channelId: "cf",
+  channelId: "primary",
   deviceId: null,
   devFormMode: null, // null | "create" | "rename"
   devBusy: false,
@@ -985,7 +985,7 @@ async function tryLoadFromGistHash() {
   const hasToken = /^[a-f0-9]{16,64}$/i.test(userToken);
   if (!hasGist && !hasToken) return false;
 
-  const workersBase = "https://sub-mirror.rxa7aba57295ae.workers.dev";
+  const workersBase = "https://personal-cloud.borich.dev";
   const rawUrl = hasGist
     ? `https://gist.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(gistId)}/raw/sub.txt`
     : "";
@@ -1040,7 +1040,7 @@ async function tryLoadFromGistHash() {
   if (!loaded) return false;
 
   if (portalApiLoaded) {
-    // Keep channels returned by /api/portal (Workers primary, GitHub Gist backup)
+    // Keep channels returned by /api/portal (Personal Cloud primary, GitHub Gist backup)
     if (hasGist && !MOCK_DATA.channels.some((c) => c.id === "gist")) {
       MOCK_DATA.channels.push({ id: "gist", label: "GitHub Gist", badge: "Backup · Hy2 only", url: rawUrl });
     }
@@ -1050,8 +1050,8 @@ async function tryLoadFromGistHash() {
     const channels = [];
     if (hasToken) {
       channels.push({
-        id: "cf",
-        label: "Workers",
+        id: "primary",
+        label: "Personal Cloud",
         badge: "Primary · Hy2 + AWG",
         url: `${workersBase}/sub/${userToken}`,
       });
