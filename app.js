@@ -89,7 +89,7 @@ const DOWNLOADS = {
   singbox: {
     macos: {
       primary: { label: "GitHub Releases", url: "https://github.com/SagerNet/sing-box/releases" },
-      secondary: { label: "App Store", url: "https://apps.apple.com/app/sing-box-mt/id6504812350" },
+      secondary: { label: "App Store", url: "https://apps.apple.com/us/app/sing-box-mt/id6785326793" },
     },
   },
   amnezia: {
@@ -345,36 +345,40 @@ function downloadConf(node) {
   showToast(t("downloaded"));
 }
 
-function renderDemoQrSvg(seed) {
-  const size = 21;
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+function renderQrSvg(value) {
+  if (typeof qrcode !== "function") {
+    throw new Error("QR library not loaded");
   }
-  const inFinder = (r, c) =>
-    (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
-  const finder = (x, y) =>
-    `<rect x="${x}" y="${y}" width="7" height="7" fill="#0a0a0a"/>` +
-    `<rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/>` +
-    `<rect x="${x + 2}" y="${y + 2}" width="3" height="3" fill="#0a0a0a"/>`;
-  let rects = finder(0, 0) + finder(size - 7, 0) + finder(0, size - 7);
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      if (inFinder(r, c)) continue;
-      h ^= (r * 31 + c * 17) >>> 0;
-      h = Math.imul(h, 16777619);
-      if ((h >>> 28) & 1) rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0a0a0a"/>`;
+  if (qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs["UTF-8"]) {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
+  }
+  const qr = qrcode(0, "L");
+  qr.addData(String(value), "Byte");
+  qr.make();
+  const count = qr.getModuleCount();
+  const margin = 2;
+  const total = count + margin * 2;
+  let d = "";
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (qr.isDark(r, c)) {
+        d += `M${c + margin},${r + margin}h1v1h-1z`;
+      }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 ${size + 2} ${size + 2}" width="196" height="196">${rects}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${total}" height="${total}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
 function openQr(title, val) {
   state.qrValue = val;
   document.getElementById("qrTitle").textContent = title.toUpperCase();
-  document.getElementById("qrFrame").innerHTML = renderDemoQrSvg(val);
-  document.getElementById("qrNote").textContent = t("qrNote");
+  try {
+    document.getElementById("qrFrame").innerHTML = renderQrSvg(val);
+    document.getElementById("qrNote").textContent = t("qrNote");
+  } catch {
+    document.getElementById("qrFrame").textContent = "QR unavailable";
+    document.getElementById("qrNote").textContent = t("copy");
+  }
   document.getElementById("qrModal").classList.add("open");
   document.getElementById("qrModal").setAttribute("aria-hidden", "false");
 }
@@ -723,6 +727,7 @@ async function tryLoadFromGistHash() {
     ? `https://gist.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(gistId)}/raw/sub.txt`
     : "";
   let loaded = false;
+  let portalApiLoaded = false;
 
   // 1. If we have a token, hydrate real nodes/AWG/VPN keys from Workers API
   if (hasToken) {
@@ -734,6 +739,7 @@ async function tryLoadFromGistHash() {
           Object.assign(MOCK_DATA, live);
           state.nodeId = live.nodes[0].id;
           loaded = true;
+          portalApiLoaded = Array.isArray(live.channels) && live.channels.length > 0;
         }
       }
     } catch {}
@@ -767,22 +773,36 @@ async function tryLoadFromGistHash() {
 
   if (!loaded) return false;
 
-  // Build bidirectional channels: GitHub Gist (Primary) + Workers (Mirror 1 with real token!)
-  const channels = [];
-  if (hasGist) {
-    channels.push({ id: "gist", label: "GitHub Gist", badge: "Primary", url: rawUrl });
-  }
-  if (hasToken) {
-    channels.push({
-      id: "cf",
-      label: "Workers",
-      badge: channels.length ? "Mirror 1" : "Primary",
-      url: `${workersBase}/sub/${userToken}`,
-    });
-  }
-  if (channels.length) {
-    MOCK_DATA.channels = channels;
-    state.channelId = channels[0].id;
+  if (portalApiLoaded) {
+    // Keep channels returned by /api/portal (gist, cf, vercel); ensure gist is first if #g= is present
+    if (hasGist && !MOCK_DATA.channels.some((c) => c.id === "gist")) {
+      MOCK_DATA.channels.unshift({ id: "gist", label: "GitHub Gist", badge: "Primary", url: rawUrl });
+    }
+    state.channelId = MOCK_DATA.channels[0].id;
+  } else {
+    // Fallback channels when /api/portal is unreachable
+    const channels = [];
+    if (hasGist) {
+      channels.push({ id: "gist", label: "GitHub Gist", badge: "Primary", url: rawUrl });
+    }
+    if (hasToken) {
+      channels.push({
+        id: "cf",
+        label: "Workers",
+        badge: channels.length ? "Mirror 1" : "Primary",
+        url: `${workersBase}/sub/${userToken}`,
+      });
+      channels.push({
+        id: "vercel",
+        label: "Vercel",
+        badge: `Mirror ${channels.length}`,
+        url: `https://sub-mirror.vercel.app/sub/${userToken}`,
+      });
+    }
+    if (channels.length) {
+      MOCK_DATA.channels = channels;
+      state.channelId = channels[0].id;
+    }
   }
 
   const metaUser = document.getElementById("metaUser");

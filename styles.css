@@ -541,7 +541,7 @@ html, body {
 .modal-box {
   position: relative;
   width: 100%;
-  max-width: 340px;
+  max-width: 360px;
   background: var(--bg);
   border: 1px solid var(--fg);
   padding: 22px;
@@ -552,13 +552,20 @@ html, body {
 }
 .modal-head { width: 100%; display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: 0.08em; }
 .qr-frame {
-  width: 220px;
-  height: 220px;
+  width: 268px;
+  height: 268px;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
   background: #ffffff;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.qr-frame svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .modal-box .muted { text-align: center; margin: 0; }
 
