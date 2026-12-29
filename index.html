@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark" />
   <meta name="robots" content="noindex, nofollow" />
   <title>borich.dev vpn</title>
-  <link rel="stylesheet" href="styles.css?v=20261229" />
+  <link rel="stylesheet" href="styles.css?v=20261229d" />
 </head>
 <body>
   <header class="topbar">
@@ -77,6 +77,7 @@
         <div class="kicker mono" data-i18n="step3Kicker">04 — Импорт</div>
         <h2 class="title" id="readyTitle">Готово к подключению</h2>
         <p class="sub" id="readySub"></p>
+        <div class="device-bar" id="wizardDevices" hidden></div>
         <div class="node-table" id="wizardNodes"></div>
         <div class="panel" id="wizardPanel"></div>
         <div class="nav-row">
@@ -108,6 +109,7 @@
 
       <!-- Alternative clients (Amnezia) -->
       <div class="block-label mono" data-i18n="altLabel">02 / Прямые конфигурации</div>
+      <div class="device-bar" id="directDevices"></div>
       <div class="node-table" id="directNodes"></div>
       <div class="two-col" id="directAltGrid"></div>
     </section>
@@ -129,7 +131,7 @@
 
   <div class="toast mono" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="qrcode.js?v=20261229"></script>
-  <script src="app.js?v=20261229"></script>
+  <script src="qrcode.js?v=20261229d"></script>
+  <script src="app.js?v=20261229d"></script>
 </body>
 </html>

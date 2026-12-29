@@ -624,6 +624,124 @@ html, body {
   color: var(--fg-muted);
 }
 
+/* ─── AWG Device Keys Bar ─── */
+.device-bar {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.device-bar[hidden] { display: none; }
+.device-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.device-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.device-count {
+  color: var(--fg);
+  font-weight: 700;
+}
+.device-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.device-tab {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--fg-dim);
+  padding: 7px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: border-color 0.14s var(--ease), color 0.14s var(--ease), background 0.14s var(--ease);
+}
+.device-tab:hover { border-color: var(--fg); color: var(--fg); }
+.device-tab.active {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+  font-weight: 700;
+}
+.device-tab .dev-ip { opacity: 0.6; font-size: 10px; }
+.device-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  font-size: 11px;
+}
+.device-fp {
+  color: var(--fg-muted);
+  letter-spacing: 0.04em;
+}
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btn-sm {
+  padding: 6px 10px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+.btn-sm:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.btn-danger:hover {
+  border-color: #ff5555;
+  color: #ff5555;
+}
+.device-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule);
+}
+.device-input {
+  flex: 1;
+  min-width: 160px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--rule);
+  padding: 7px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  outline: none;
+}
+.device-input:focus { border-color: var(--fg); }
+.device-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+  line-height: 1.45;
+}
+
 @media (max-width: 680px) {
   .container { padding: 32px 16px 64px; }
   .topbar-inner { padding: 0 16px; }

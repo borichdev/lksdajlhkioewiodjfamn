@@ -195,6 +195,26 @@ const I18N = {
     unlimited: "бессрочно",
     qrNote: "Отсканируйте QR-код внутри выбранного приложения.",
     iosRuAppStoreWarn: "RU App Store: много фейков, оригинал может быть удалён.",
+    devTitle: "Ключи AmneziaWG",
+    devAdd: "+ Устройство",
+    devRename: "Имя",
+    devRotate: "Перевыпустить",
+    devDelete: "Удалить",
+    devSave: "Сохранить",
+    devCancel: "Отмена",
+    devPlaceholder: "Например: iPhone, Ноутбук",
+    devHint: "1 ключ = 1 устройство одновременно. После создания или перевыпуска серверы применят изменения за ~30 сек.",
+    devLimit: "Достигнут лимит устройств",
+    devCreated: "Ключ создан (~30 с до активации)",
+    devRotated: "Ключ перевыпущен (~30 с до активации)",
+    devRenamed: "Имя обновлено",
+    devDeleted: "Ключ удалён",
+    devConfirmRotate: "Перевыпустить ключ? Старый .conf / vpn:// перестанет работать примерно через 30 секунд.",
+    devConfirmDelete: "Удалить этот ключ? Устройство потеряет доступ примерно через 30 секунд.",
+    devErr: "Не удалось обновить ключ",
+    devDemoOnly: "В демо-режиме управление ключами отключено",
+    devNone: "Нет ключей — создайте первый слот",
+    devFpLabel: "PUB",
   },
   en: {
     skipToLinks: "Direct links",
@@ -256,6 +276,26 @@ const I18N = {
     unlimited: "unlimited",
     qrNote: "Scan this QR code inside the selected app.",
     iosRuAppStoreWarn: "RU App Store: many fakes exist; the real app may be removed.",
+    devTitle: "AmneziaWG Keys",
+    devAdd: "+ Device",
+    devRename: "Rename",
+    devRotate: "Rotate",
+    devDelete: "Delete",
+    devSave: "Save",
+    devCancel: "Cancel",
+    devPlaceholder: "e.g. iPhone, Laptop",
+    devHint: "1 key = 1 simultaneous device. Servers apply created or rotated keys within ~30s.",
+    devLimit: "Device limit reached",
+    devCreated: "Key created (~30s to activate)",
+    devRotated: "Key rotated (~30s to activate)",
+    devRenamed: "Label updated",
+    devDeleted: "Key deleted",
+    devConfirmRotate: "Rotate this key? The old .conf / vpn:// will stop working in ~30 seconds.",
+    devConfirmDelete: "Delete this key? The device will lose access in ~30 seconds.",
+    devErr: "Failed to update key",
+    devDemoOnly: "Key management is disabled in demo mode",
+    devNone: "No keys — create your first slot",
+    devFpLabel: "PUB",
   },
 };
 
@@ -278,6 +318,10 @@ const state = {
   client: CLIENTS_BY_OS[detectedOs][0],
   nodeId: "sierra",
   channelId: "gist",
+  deviceId: null,
+  devFormMode: null, // null | "create" | "rename"
+  devBusy: false,
+  portalApiUrl: null,
   qrValue: "",
 };
 
@@ -288,9 +332,44 @@ const t = (key) => {
 
 const getNode = () => MOCK_DATA.nodes.find((n) => n.id === state.nodeId) || MOCK_DATA.nodes[0];
 const getChannel = () => MOCK_DATA.channels.find((c) => c.id === state.channelId) || MOCK_DATA.channels[0];
-
-function buildAwgConf(node) {
-  if (node.awgConf) return node.awgConf;
+const getMaxDevices = () => Number(MOCK_DATA.maxDevices) || 5;
+const getDevices = () => (Array.isArray(MOCK_DATA.devices) ? MOCK_DATA.devices : []);
+const getDevice = () => {
+  const devs = getDevices();
+  if (!devs.length) return null;
+  return devs.find((d) => String(d.id) === String(state.deviceId)) || devs[0];
+};
+function syncSelectedDevice() {
+  const devs = getDevices();
+  if (!devs.length) {
+    state.deviceId = null;
+    return;
+  }
+  if (!devs.some((d) => String(d.id) === String(state.deviceId))) {
+    state.deviceId = devs[0].id;
+  }
+}
+function getDeviceNodeConfig(device, node) {
+  if (device && device.configs && device.configs[node.id]) {
+    return device.configs[node.id];
+  }
+  return {
+    awgConf: node.awgConf || "",
+    vpnUri: node.vpnUri || "",
+  };
+}
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
+function buildAwgConf(node, device) {
+  const cfg = getDeviceNodeConfig(device, node);
+  if (cfg.awgConf) return cfg.awgConf;
   return [
     "[Interface]",
     "PrivateKey = DEMO_CLIENT_PRIVATE_KEY_PLACEHOLDER=",
@@ -308,6 +387,10 @@ function buildAwgConf(node) {
     "AllowedIPs = 0.0.0.0/0",
     "PersistentKeepalive = 25",
   ].join("\n");
+}
+function getVpnUri(node, device) {
+  const cfg = getDeviceNodeConfig(device, node);
+  return cfg.vpnUri || node.vpnUri || "#";
 }
 
 function showToast(msg) {
@@ -334,15 +417,180 @@ async function copyText(val, msg) {
   showToast(msg || t("copied"));
 }
 
-function downloadConf(node) {
-  const blob = new Blob([buildAwgConf(node)], { type: "text/plain;charset=utf-8" });
+function downloadConf(node, device) {
+  const blob = new Blob([buildAwgConf(node, device)], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   const prefix = MOCK_DATA.isLive ? "borich" : "borich-demo";
-  a.download = `${prefix}-${node.id}.conf`;
+  const devSlug = device && device.label
+    ? "-" + device.label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 16)
+    : "";
+  a.download = `${prefix}-${node.id}${devSlug}.conf`;
   a.click();
   URL.revokeObjectURL(a.href);
   showToast(t("downloaded"));
+}
+
+async function deviceApiRequest(path, method, body) {
+  if (!state.portalApiUrl) {
+    showToast(t("devDemoOnly"));
+    return null;
+  }
+  state.devBusy = true;
+  try {
+    const opts = { method, cache: "no-store" };
+    if (body !== undefined) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify(body);
+    }
+    const resp = await fetch(`${state.portalApiUrl}${path}`, opts);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || t("devErr"));
+      return null;
+    }
+    if (Array.isArray(data.devices)) {
+      MOCK_DATA.devices = data.devices;
+      if (data.maxDevices) MOCK_DATA.maxDevices = data.maxDevices;
+      if (data.createdId) state.deviceId = data.createdId;
+      syncSelectedDevice();
+    }
+    return data;
+  } catch {
+    showToast(t("devErr"));
+    return null;
+  } finally {
+    state.devBusy = false;
+  }
+}
+
+function renderDeviceBar(containerId, onChange) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const devs = getDevices();
+  const maxDev = getMaxDevices();
+  const activeDev = getDevice();
+  const canManage = Boolean(state.portalApiUrl);
+  const atLimit = devs.length >= maxDev;
+
+  const tabsHtml = devs.length
+    ? devs.map((d) => {
+        const isSel = activeDev && String(d.id) === String(activeDev.id);
+        const ipPart = d.ipSuffix ? `<span class="dev-ip">.${escapeHtml(d.ipSuffix)}</span>` : "";
+        return `<button type="button" class="device-tab${isSel ? " active" : ""}" data-dev-id="${escapeHtml(d.id)}"><span>${escapeHtml(d.label)}</span>${ipPart}</button>`;
+      }).join("")
+    : `<span class="mono muted" style="margin:0;font-size:11px;">${escapeHtml(t("devNone"))}</span>`;
+
+  const formHtml = state.devFormMode && canManage
+    ? `<form class="device-form" id="${containerId}_form">
+         <input type="text" class="device-input" id="${containerId}_input" maxlength="32"
+           placeholder="${escapeHtml(t("devPlaceholder"))}"
+           value="${state.devFormMode === "rename" && activeDev ? escapeHtml(activeDev.label) : ""}" />
+         <button type="submit" class="btn btn-solid btn-sm" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devSave"))}</button>
+         <button type="button" class="btn btn-outline btn-sm" id="${containerId}_cancel">${escapeHtml(t("devCancel"))}</button>
+       </form>`
+    : "";
+
+  const metaHtml = activeDev
+    ? `<div class="device-meta">
+         <span class="device-fp mono">${t("devFpLabel")}: ${escapeHtml(activeDev.pubKeyShort || "")}</span>
+         ${canManage ? `
+           <div class="device-actions">
+             <button type="button" class="btn btn-outline btn-sm" id="${containerId}_ren" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRename"))}</button>
+             <button type="button" class="btn btn-outline btn-sm" id="${containerId}_rot" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRotate"))}</button>
+             <button type="button" class="btn btn-outline btn-sm btn-danger" id="${containerId}_del" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devDelete"))}</button>
+           </div>
+         ` : ""}
+       </div>`
+    : "";
+
+  el.innerHTML = `
+    <div class="device-head">
+      <div class="device-head-left mono">
+        <span>${escapeHtml(t("devTitle"))}</span>
+        <span class="device-count">${devs.length} / ${maxDev}</span>
+      </div>
+      ${canManage ? `<button type="button" class="btn btn-outline btn-sm" id="${containerId}_add" ${(atLimit || state.devBusy) ? "disabled" : ""} title="${atLimit ? escapeHtml(t("devLimit")) : ""}">${escapeHtml(t("devAdd"))}</button>` : ""}
+    </div>
+    <div class="device-tabs">${tabsHtml}</div>
+    ${formHtml}
+    ${metaHtml}
+    <p class="device-hint">${escapeHtml(t("devHint"))}</p>
+  `;
+
+  el.querySelectorAll("[data-dev-id]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.deviceId = b.dataset.devId;
+      state.devFormMode = null;
+      onChange();
+    });
+  });
+
+  const addBtn = document.getElementById(`${containerId}_add`);
+  if (addBtn) {
+    addBtn.addEventListener("click", () => {
+      state.devFormMode = "create";
+      onChange();
+      setTimeout(() => {
+        const inp = document.getElementById(`${containerId}_input`);
+        if (inp) inp.focus();
+      }, 0);
+    });
+  }
+  const renBtn = document.getElementById(`${containerId}_ren`);
+  if (renBtn) {
+    renBtn.addEventListener("click", () => {
+      state.devFormMode = "rename";
+      onChange();
+      setTimeout(() => {
+        const inp = document.getElementById(`${containerId}_input`);
+        if (inp) { inp.focus(); inp.select(); }
+      }, 0);
+    });
+  }
+  const cancelBtn = document.getElementById(`${containerId}_cancel`);
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", () => {
+      state.devFormMode = null;
+      onChange();
+    });
+  }
+  const formEl = document.getElementById(`${containerId}_form`);
+  if (formEl) {
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById(`${containerId}_input`);
+      const label = inp ? inp.value.trim() : "";
+      if (state.devFormMode === "create") {
+        const res = await deviceApiRequest("/devices", "POST", { label });
+        state.devFormMode = null;
+        if (res) showToast(t("devCreated"));
+      } else if (state.devFormMode === "rename" && activeDev) {
+        const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "PATCH", { label });
+        state.devFormMode = null;
+        if (res) showToast(t("devRenamed"));
+      }
+      onChange();
+    });
+  }
+  const rotBtn = document.getElementById(`${containerId}_rot`);
+  if (rotBtn && activeDev) {
+    rotBtn.addEventListener("click", async () => {
+      if (!window.confirm(t("devConfirmRotate"))) return;
+      const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}/rotate`, "POST");
+      if (res) showToast(t("devRotated"));
+      onChange();
+    });
+  }
+  const delBtn = document.getElementById(`${containerId}_del`);
+  if (delBtn && activeDev) {
+    delBtn.addEventListener("click", async () => {
+      if (!window.confirm(t("devConfirmDelete"))) return;
+      const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "DELETE");
+      if (res) showToast(t("devDeleted"));
+      onChange();
+    });
+  }
 }
 
 function renderQrSvg(value) {
@@ -529,6 +777,8 @@ function makeChannelTabs(onChange) {
 function renderReady() {
   const node = getNode();
   const ch = getChannel();
+  const dev = getDevice();
+  const devBar = document.getElementById("wizardDevices");
   const nodeTable = document.getElementById("wizardNodes");
   const panel = document.getElementById("wizardPanel");
   panel.innerHTML = "";
@@ -541,6 +791,7 @@ function renderReady() {
     const readySub = isIncy ? t("readyIncySub") : t("readyHappSub");
     document.getElementById("readyTitle").textContent = readyTitle;
     document.getElementById("readySub").textContent = readySub;
+    if (devBar) devBar.hidden = true;
     nodeTable.hidden = true;
 
     const head = document.createElement("div");
@@ -579,40 +830,57 @@ function renderReady() {
   } else if (meta.mode === "vpn") {
     document.getElementById("readyTitle").textContent = t("readyAmnezia");
     document.getElementById("readySub").textContent = t("readyAmneziaSub");
+    if (devBar) {
+      devBar.hidden = false;
+      renderDeviceBar("wizardDevices", renderReady);
+    }
     nodeTable.hidden = false;
     renderNodeTable("wizardNodes", renderReady);
+    const vpnUri = getVpnUri(node, dev);
+    const devLabel = dev ? ` · ${escapeHtml(dev.label)}` : "";
+    const noDev = MOCK_DATA.isLive && getDevices().length === 0;
     panel.innerHTML = `
-      <div class="panel-head"><div><h3>AmneziaVPN / ${node.city}</h3><p class="mono">${node.host}</p></div></div>
-      <div class="url-box"><code>${node.vpnUri}</code></div>
+      <div class="panel-head"><div><h3>AmneziaVPN / ${node.city}${devLabel}</h3><p class="mono">${node.host}</p></div></div>
+      <div class="url-box"><code>${noDev ? escapeHtml(t("devNone")) : vpnUri}</code></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="wCopyVpn">${t("copyKey")}</button>
-        <button type="button" class="btn btn-outline" id="wQrVpn">${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="wCopyVpn" ${noDev ? "disabled" : ""}>${t("copyKey")}</button>
+        <button type="button" class="btn btn-outline" id="wQrVpn" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
       </div>
     `;
-    document.getElementById("wCopyVpn").addEventListener("click", () => copyText(node.vpnUri));
-    document.getElementById("wQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}`, node.vpnUri));
+    document.getElementById("wCopyVpn").addEventListener("click", () => copyText(vpnUri));
+    document.getElementById("wQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}${dev ? " / " + dev.label : ""}`, vpnUri));
   } else {
     document.getElementById("readyTitle").textContent = t("readyAwg");
     document.getElementById("readySub").textContent = t("readyAwgSub");
+    if (devBar) {
+      devBar.hidden = false;
+      renderDeviceBar("wizardDevices", renderReady);
+    }
     nodeTable.hidden = false;
     renderNodeTable("wizardNodes", renderReady);
+    const devLabel = dev ? ` · ${escapeHtml(dev.label)}` : "";
+    const noDev = MOCK_DATA.isLive && getDevices().length === 0;
     panel.innerHTML = `
-      <div class="panel-head"><div><h3>AmneziaWG / ${node.city}</h3><p class="mono">${node.host}:${node.awgPort}</p></div></div>
+      <div class="panel-head"><div><h3>AmneziaWG / ${node.city}${devLabel}</h3><p class="mono">${node.host}:${node.awgPort}</p></div></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="wDlConf">${t("downloadConf")}</button>
-        <button type="button" class="btn btn-outline" id="wCopyConf">${t("copyConf")}</button>
-        <button type="button" class="btn btn-outline" id="wQrConf">${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="wDlConf" ${noDev ? "disabled" : ""}>${t("downloadConf")}</button>
+        <button type="button" class="btn btn-outline" id="wCopyConf" ${noDev ? "disabled" : ""}>${t("copyConf")}</button>
+        <button type="button" class="btn btn-outline" id="wQrConf" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
       </div>
     `;
-    document.getElementById("wDlConf").addEventListener("click", () => downloadConf(node));
-    document.getElementById("wCopyConf").addEventListener("click", () => copyText(buildAwgConf(node)));
-    document.getElementById("wQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}`, buildAwgConf(node)));
+    document.getElementById("wDlConf").addEventListener("click", () => downloadConf(node, dev));
+    document.getElementById("wCopyConf").addEventListener("click", () => copyText(buildAwgConf(node, dev)));
+    document.getElementById("wQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}${dev ? " / " + dev.label : ""}`, buildAwgConf(node, dev)));
   }
 }
 
 function renderDirect() {
   const node = getNode();
   const ch = getChannel();
+  const dev = getDevice();
+  const devLabel = dev ? ` · ${escapeHtml(dev.label)}` : "";
+  const vpnUri = getVpnUri(node, dev);
+  const noDev = MOCK_DATA.isLive && getDevices().length === 0;
 
   const subPanel = document.getElementById("directSubPanel");
   subPanel.innerHTML = "";
@@ -644,14 +912,15 @@ function renderDirect() {
   `;
   subPanel.appendChild(subBody);
 
+  renderDeviceBar("directDevices", renderDirect);
   renderNodeTable("directNodes", renderDirect);
 
   document.getElementById("directAltGrid").innerHTML = `
     <div class="panel">
-      <div><h3>AmneziaVPN / ${node.city}</h3><p>${t("amneziaDesc")}</p></div>
+      <div><h3>AmneziaVPN / ${node.city}${devLabel}</h3><p>${t("amneziaDesc")}</p></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="dCopyVpn">${t("copyKey")}</button>
-        <button type="button" class="btn btn-outline" id="dQrVpn">${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="dCopyVpn" ${noDev ? "disabled" : ""}>${t("copyKey")}</button>
+        <button type="button" class="btn btn-outline" id="dQrVpn" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
       </div>
       <div class="dl-line">
         <span>${t("download")}:</span>
@@ -660,11 +929,11 @@ function renderDirect() {
       </div>
     </div>
     <div class="panel">
-      <div><h3>AmneziaWG / ${node.city}</h3><p>${t("awgDesc")}</p></div>
+      <div><h3>AmneziaWG / ${node.city}${devLabel}</h3><p>${t("awgDesc")}</p></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="dDlConf">${t("downloadConf")}</button>
-        <button type="button" class="btn btn-outline" id="dCopyConf">${t("copy")}</button>
-        <button type="button" class="btn btn-outline" id="dQrConf">${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="dDlConf" ${noDev ? "disabled" : ""}>${t("downloadConf")}</button>
+        <button type="button" class="btn btn-outline" id="dCopyConf" ${noDev ? "disabled" : ""}>${t("copy")}</button>
+        <button type="button" class="btn btn-outline" id="dQrConf" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
       </div>
       <div class="dl-line">
         <span>${t("download")}:</span>
@@ -686,11 +955,11 @@ function renderDirect() {
     else copyText(target, "Demo: happ://add/...");
   });
   document.getElementById("dQrSub").addEventListener("click", () => openQr(`Incy / Happ / ${ch.label}`, ch.url));
-  document.getElementById("dCopyVpn").addEventListener("click", () => copyText(node.vpnUri));
-  document.getElementById("dQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}`, node.vpnUri));
-  document.getElementById("dDlConf").addEventListener("click", () => downloadConf(node));
-  document.getElementById("dCopyConf").addEventListener("click", () => copyText(buildAwgConf(node)));
-  document.getElementById("dQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}`, buildAwgConf(node)));
+  document.getElementById("dCopyVpn").addEventListener("click", () => copyText(vpnUri));
+  document.getElementById("dQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}${dev ? " / " + dev.label : ""}`, vpnUri));
+  document.getElementById("dDlConf").addEventListener("click", () => downloadConf(node, dev));
+  document.getElementById("dCopyConf").addEventListener("click", () => copyText(buildAwgConf(node, dev)));
+  document.getElementById("dQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}${dev ? " / " + dev.label : ""}`, buildAwgConf(node, dev)));
 }
 
 function applyLang() {
@@ -732,12 +1001,15 @@ async function tryLoadFromGistHash() {
   // 1. If we have a token, hydrate real nodes/AWG/VPN keys from Workers API
   if (hasToken) {
     try {
-      const apiResp = await fetch(`${workersBase}/api/portal/${encodeURIComponent(userToken)}`, { cache: "no-store" });
+      const apiUrl = `${workersBase}/api/portal/${encodeURIComponent(userToken)}`;
+      const apiResp = await fetch(apiUrl, { cache: "no-store" });
       if (apiResp.ok) {
         const live = await apiResp.json();
         if (live && Array.isArray(live.nodes) && live.nodes.length) {
           Object.assign(MOCK_DATA, live);
+          state.portalApiUrl = apiUrl;
           state.nodeId = live.nodes[0].id;
+          syncSelectedDevice();
           loaded = true;
           portalApiLoaded = Array.isArray(live.channels) && live.channels.length > 0;
         }
@@ -821,7 +1093,9 @@ async function tryLoadLiveData() {
     const live = await resp.json();
     if (!live || !Array.isArray(live.nodes) || !live.nodes.length) return;
     Object.assign(MOCK_DATA, live);
+    if (window.__DATA_URL__) state.portalApiUrl = window.__DATA_URL__;
     state.nodeId = live.nodes[0].id;
+    syncSelectedDevice();
     state.channelId = (live.channels && live.channels[0] && live.channels[0].id) || "primary";
     const metaUser = document.getElementById("metaUser");
     if (metaUser) metaUser.textContent = `USER: ${live.username}`;
