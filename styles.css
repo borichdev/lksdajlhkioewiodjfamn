@@ -13,7 +13,7 @@
   --rule-strong: #f5f5f5;
   --fg: #f5f5f5;
   --fg-dim: #9a9a9a;
-  --fg-muted: #666666;
+  --fg-muted: #8a8a8a;
   --sans: "Helvetica Neue", "Inter", Arial, -apple-system, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -426,6 +426,7 @@ html, body {
   transition: background 0.14s var(--ease), color 0.14s var(--ease), border-color 0.14s var(--ease);
 }
 .btn-full { width: 100%; }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .btn-solid {
   background: var(--fg);
@@ -552,12 +553,12 @@ html, body {
 }
 .modal-head { width: 100%; display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: 0.08em; }
 .qr-frame {
-  width: 268px;
-  height: 268px;
+  width: min(82vw, 340px);
+  height: min(82vw, 340px);
   max-width: 100%;
   aspect-ratio: 1 / 1;
   background: #ffffff;
-  padding: 10px;
+  padding: 12px;
   display: flex;
   align-items: center;
   justify-content: center;

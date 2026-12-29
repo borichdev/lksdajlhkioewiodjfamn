@@ -209,6 +209,15 @@ const I18N = {
     devDemoOnly: "В демо-режиме управление ключами отключено",
     devNone: "Нет ключей — создайте первый слот",
     devFpLabel: "PUB",
+    close: "ЗАКРЫТЬ ×",
+    copyFailed: "Не удалось скопировать",
+    devConfirmBtn: "Подтвердить",
+    devSourceAuto: "AUTO",
+    devSourceManual: "РУЧНОЙ",
+    nodesUnavailable: "Серверы временно недоступны — используйте резервную подписку выше.",
+    qrTooLarge: "Слишком длинный ключ для QR — скопируйте или скачайте файл.",
+    loadFailed: "Не удалось загрузить данные. Проверьте ссылку или повторите позже.",
+    statusExpired: "ИСТЕКЛА",
   },
   en: {
     skipToLinks: "Direct links",
@@ -290,6 +299,15 @@ const I18N = {
     devDemoOnly: "Key management is disabled in demo mode",
     devNone: "No keys — create your first slot",
     devFpLabel: "PUB",
+    close: "CLOSE ×",
+    copyFailed: "Copy failed",
+    devConfirmBtn: "Confirm",
+    devSourceAuto: "AUTO",
+    devSourceManual: "MANUAL",
+    nodesUnavailable: "Servers temporarily unavailable — use the backup subscription above.",
+    qrTooLarge: "Payload too large for QR — copy text or download file.",
+    loadFailed: "Could not load data. Check your link or try again later.",
+    statusExpired: "EXPIRED",
   },
 };
 
@@ -314,7 +332,10 @@ const state = {
   channelId: "primary",
   deviceId: null,
   devFormMode: null, // null | "create" | "rename"
+  confirmAction: null, // null | "rotate" | "delete"
   devBusy: false,
+  nodesLoaded: false,
+  loadError: false,
   portalApiUrl: null,
   qrValue: "",
 };
@@ -395,57 +416,98 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.remove("show"), 1800);
 }
 
+async function fetchWithTimeout(url, opts = {}, ms = 9000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isSafeHttpsUrl(raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    return u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function decodeBase64Utf8(b64) {
+  const bin = atob(b64);
+  const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+function formatBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b <= 0) return "0 MB";
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(b / 1024 ** 2))} MB`;
+}
+
 async function copyText(val, msg) {
+  let ok = false;
   try {
     await navigator.clipboard.writeText(val);
+    ok = true;
   } catch {
-    const ta = document.createElement("textarea");
-    ta.value = val;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch {
+      ok = false;
+    }
   }
-  showToast(msg || t("copied"));
+  showToast(ok ? (msg || t("copied")) : t("copyFailed"));
 }
 
 function downloadConf(node, device) {
   const blob = new Blob([buildAwgConf(node, device)], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  const prefix = MOCK_DATA.isLive ? "borich" : "borich-demo";
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  const prefix = MOCK_DATA.isLive ? "pc" : "pc-demo";
   const devSlug = device && device.label
     ? "-" + device.label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 16)
     : "";
   a.download = `${prefix}-${node.id}${devSlug}.conf`;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast(t("downloaded"));
 }
 
-async function deviceApiRequest(path, method, body) {
+async function deviceApiRequest(path, method, body, onRender) {
   if (!state.portalApiUrl) {
     showToast(t("devDemoOnly"));
     return null;
   }
+  if (state.devBusy) return null;
   state.devBusy = true;
+  if (typeof onRender === "function") onRender();
   try {
     const opts = { method, cache: "no-store" };
     if (body !== undefined) {
       opts.headers = { "Content-Type": "application/json" };
       opts.body = JSON.stringify(body);
     }
-    const resp = await fetch(`${state.portalApiUrl}${path}`, opts);
+    const resp = await fetchWithTimeout(`${state.portalApiUrl}${path}`, opts, 10000);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      showToast(data.detail || t("devErr"));
+      showToast(resp.status === 409 ? t("devLimit") : t("devErr"));
       return null;
     }
     if (Array.isArray(data.devices)) {
       MOCK_DATA.devices = data.devices;
-      if (data.maxDevices) MOCK_DATA.maxDevices = data.maxDevices;
+      if (data.maxDevices !== undefined) MOCK_DATA.maxDevices = data.maxDevices;
       if (data.createdId) state.deviceId = data.createdId;
       syncSelectedDevice();
     }
@@ -487,12 +549,16 @@ function renderDeviceBar(containerId, onChange) {
 
   const metaHtml = activeDev
     ? `<div class="device-meta">
-         <span class="device-fp mono">${t("devFpLabel")}: ${escapeHtml(activeDev.pubKeyShort || "")}</span>
+         <span class="device-fp mono">${t("devFpLabel")}: ${escapeHtml(activeDev.pubKeyShort || "")}${activeDev.source === "hwid" ? ` · ${escapeHtml(t("devSourceAuto"))}` : ` · ${escapeHtml(t("devSourceManual"))}`}</span>
          ${canManage ? `
            <div class="device-actions">
-             <button type="button" class="btn btn-outline btn-sm" id="${containerId}_ren" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRename"))}</button>
-             <button type="button" class="btn btn-outline btn-sm" id="${containerId}_rot" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRotate"))}</button>
-             <button type="button" class="btn btn-outline btn-sm btn-danger" id="${containerId}_del" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devDelete"))}</button>
+             ${state.confirmAction
+               ? `<span class="mono" style="font-size:10.5px;color:#ff8a8a;">${escapeHtml(t(state.confirmAction === "rotate" ? "devConfirmRotate" : "devConfirmDelete"))}</span>
+                  <button type="button" class="btn btn-solid btn-sm" id="${containerId}_confirm_yes" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devConfirmBtn"))}</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="${containerId}_confirm_no" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devCancel"))}</button>`
+               : `<button type="button" class="btn btn-outline btn-sm" id="${containerId}_ren" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRename"))}</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="${containerId}_rot" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devRotate"))}</button>
+                  <button type="button" class="btn btn-outline btn-sm btn-danger" id="${containerId}_del" ${state.devBusy ? "disabled" : ""}>${escapeHtml(t("devDelete"))}</button>`}
            </div>
          ` : ""}
        </div>`
@@ -514,8 +580,10 @@ function renderDeviceBar(containerId, onChange) {
 
   el.querySelectorAll("[data-dev-id]").forEach((b) => {
     b.addEventListener("click", () => {
+      if (state.devBusy) return;
       state.deviceId = b.dataset.devId;
       state.devFormMode = null;
+      state.confirmAction = null;
       onChange();
     });
   });
@@ -523,7 +591,9 @@ function renderDeviceBar(containerId, onChange) {
   const addBtn = document.getElementById(`${containerId}_add`);
   if (addBtn) {
     addBtn.addEventListener("click", () => {
+      if (state.devBusy) return;
       state.devFormMode = "create";
+      state.confirmAction = null;
       onChange();
       setTimeout(() => {
         const inp = document.getElementById(`${containerId}_input`);
@@ -534,7 +604,9 @@ function renderDeviceBar(containerId, onChange) {
   const renBtn = document.getElementById(`${containerId}_ren`);
   if (renBtn) {
     renBtn.addEventListener("click", () => {
+      if (state.devBusy) return;
       state.devFormMode = "rename";
+      state.confirmAction = null;
       onChange();
       setTimeout(() => {
         const inp = document.getElementById(`${containerId}_input`);
@@ -545,6 +617,7 @@ function renderDeviceBar(containerId, onChange) {
   const cancelBtn = document.getElementById(`${containerId}_cancel`);
   if (cancelBtn) {
     cancelBtn.addEventListener("click", () => {
+      if (state.devBusy) return;
       state.devFormMode = null;
       onChange();
     });
@@ -553,35 +626,56 @@ function renderDeviceBar(containerId, onChange) {
   if (formEl) {
     formEl.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (state.devBusy) return;
       const inp = document.getElementById(`${containerId}_input`);
       const label = inp ? inp.value.trim() : "";
       if (state.devFormMode === "create") {
-        const res = await deviceApiRequest("/devices", "POST", { label });
-        state.devFormMode = null;
-        if (res) showToast(t("devCreated"));
+        const res = await deviceApiRequest("/devices", "POST", { label }, onChange);
+        if (res) { state.devFormMode = null; showToast(t("devCreated")); }
       } else if (state.devFormMode === "rename" && activeDev) {
-        const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "PATCH", { label });
-        state.devFormMode = null;
-        if (res) showToast(t("devRenamed"));
+        const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "PATCH", { label }, onChange);
+        if (res) { state.devFormMode = null; showToast(t("devRenamed")); }
       }
       onChange();
     });
   }
   const rotBtn = document.getElementById(`${containerId}_rot`);
   if (rotBtn && activeDev) {
-    rotBtn.addEventListener("click", async () => {
-      if (!window.confirm(t("devConfirmRotate"))) return;
-      const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}/rotate`, "POST");
-      if (res) showToast(t("devRotated"));
+    rotBtn.addEventListener("click", () => {
+      if (state.devBusy) return;
+      state.confirmAction = "rotate";
       onChange();
     });
   }
   const delBtn = document.getElementById(`${containerId}_del`);
   if (delBtn && activeDev) {
-    delBtn.addEventListener("click", async () => {
-      if (!window.confirm(t("devConfirmDelete"))) return;
-      const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "DELETE");
-      if (res) showToast(t("devDeleted"));
+    delBtn.addEventListener("click", () => {
+      if (state.devBusy) return;
+      state.confirmAction = "delete";
+      onChange();
+    });
+  }
+  const confirmNo = document.getElementById(`${containerId}_confirm_no`);
+  if (confirmNo) {
+    confirmNo.addEventListener("click", () => {
+      if (state.devBusy) return;
+      state.confirmAction = null;
+      onChange();
+    });
+  }
+  const confirmYes = document.getElementById(`${containerId}_confirm_yes`);
+  if (confirmYes && activeDev) {
+    confirmYes.addEventListener("click", async () => {
+      if (state.devBusy) return;
+      const action = state.confirmAction;
+      state.confirmAction = null;
+      if (action === "rotate") {
+        const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}/rotate`, "POST", undefined, onChange);
+        if (res) showToast(t("devRotated"));
+      } else if (action === "delete") {
+        const res = await deviceApiRequest(`/devices/${encodeURIComponent(activeDev.id)}`, "DELETE", undefined, onChange);
+        if (res) showToast(t("devDeleted"));
+      }
       onChange();
     });
   }
@@ -591,14 +685,13 @@ function renderQrSvg(value) {
   if (typeof qrcode !== "function") {
     throw new Error("QR library not loaded");
   }
-  if (qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs["UTF-8"]) {
-    qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
-  }
-  const qr = qrcode(0, "L");
-  qr.addData(String(value), "Byte");
+  const str = String(value);
+  const ecc = str.length <= 220 ? "M" : "L";
+  const qr = qrcode(0, ecc);
+  qr.addData(str, "Byte");
   qr.make();
   const count = qr.getModuleCount();
-  const margin = 2;
+  const margin = 4;
   const total = count + margin * 2;
   let d = "";
   for (let r = 0; r < count; r++) {
@@ -618,8 +711,8 @@ function openQr(title, val) {
     document.getElementById("qrFrame").innerHTML = renderQrSvg(val);
     document.getElementById("qrNote").textContent = t("qrNote");
   } catch {
-    document.getElementById("qrFrame").textContent = "QR unavailable";
-    document.getElementById("qrNote").textContent = t("copy");
+    document.getElementById("qrFrame").textContent = "—";
+    document.getElementById("qrNote").textContent = t("qrTooLarge");
   }
   document.getElementById("qrModal").classList.add("open");
   document.getElementById("qrModal").setAttribute("aria-hidden", "false");
@@ -740,8 +833,8 @@ function renderNodeTable(id, onChange) {
     b.type = "button";
     b.className = "node-cell" + (n.id === state.nodeId ? " active" : "");
     b.innerHTML = `
-      <span><strong>${n.city}</strong><span class="cc">${n.cc}</span></span>
-      <span class="ping">${n.pingMs} ms</span>
+      <span><strong>${escapeHtml(n.city)}</strong><span class="cc">${escapeHtml(n.cc)}</span></span>
+      <span class="ping">${escapeHtml(n.pingMs)} ms</span>
     `;
     b.addEventListener("click", () => {
       state.nodeId = n.id;
@@ -790,22 +883,22 @@ function renderReady() {
 
     const head = document.createElement("div");
     head.className = "panel-head";
-    head.innerHTML = `<div><h3>${meta.name} / ${ch.label}</h3><p class="mono">${ch.badge}</p></div>`;
+    head.innerHTML = `<div><h3>${escapeHtml(meta.name)} / ${escapeHtml(ch.label)}</h3><p class="mono">${escapeHtml(ch.badge)}</p></div>`;
     head.appendChild(makeChannelTabs(renderReady));
     panel.appendChild(head);
 
     const openBtnHtml = (isIncy || isHapp)
-      ? `<button type="button" class="btn btn-outline" id="wOpenApp">${t(isIncy ? "openIncy" : "openHapp")}</button>`
+      ? `<button type="button" class="btn btn-outline" id="wOpenApp">${escapeHtml(t(isIncy ? "openIncy" : "openHapp"))}</button>`
       : "";
     const body = document.createElement("div");
     body.innerHTML = `
       <div class="url-box">
-        <code>${ch.url}</code>
-        <button type="button" class="btn btn-solid" id="wCopySub">${t("copyLink")}</button>
+        <code>${escapeHtml(ch.url)}</code>
+        <button type="button" class="btn btn-solid" id="wCopySub">${escapeHtml(t("copyLink"))}</button>
       </div>
       <div class="btn-row" style="margin-top:14px">
         ${openBtnHtml}
-        <button type="button" class="btn btn-outline" id="wQrSub">${t("showQr")}</button>
+        <button type="button" class="btn btn-outline" id="wQrSub">${escapeHtml(t("showQr"))}</button>
       </div>
     `;
     panel.appendChild(body);
@@ -813,7 +906,11 @@ function renderReady() {
     const openBtn = document.getElementById("wOpenApp");
     if (openBtn) {
       openBtn.addEventListener("click", () => {
-        const target = isIncy && MOCK_DATA.incyDeepLink
+        if (!isSafeHttpsUrl(ch.url) && !(isIncy && String(MOCK_DATA.incyDeepLink || "").startsWith("incy://"))) {
+          showToast(t("copyFailed"));
+          return;
+        }
+        const target = isIncy && MOCK_DATA.incyDeepLink && String(MOCK_DATA.incyDeepLink).startsWith("incy://")
           ? MOCK_DATA.incyDeepLink
           : `${isIncy ? "incy" : "happ"}://add/${ch.url}`;
         if (MOCK_DATA.isLive) window.location.href = target;
@@ -824,6 +921,12 @@ function renderReady() {
   } else if (meta.mode === "vpn") {
     document.getElementById("readyTitle").textContent = t("readyAmnezia");
     document.getElementById("readySub").textContent = t("readyAmneziaSub");
+    if (!state.nodesLoaded && MOCK_DATA.isLive) {
+      if (devBar) devBar.hidden = true;
+      nodeTable.hidden = true;
+      panel.innerHTML = `<p class="muted" style="margin:0">${escapeHtml(t("nodesUnavailable"))}</p>`;
+      return;
+    }
     if (devBar) {
       devBar.hidden = false;
       renderDeviceBar("wizardDevices", renderReady);
@@ -834,11 +937,11 @@ function renderReady() {
     const devLabel = dev ? ` · ${escapeHtml(dev.label)}` : "";
     const noDev = MOCK_DATA.isLive && getDevices().length === 0;
     panel.innerHTML = `
-      <div class="panel-head"><div><h3>AmneziaVPN / ${node.city}${devLabel}</h3><p class="mono">${node.host}</p></div></div>
-      <div class="url-box"><code>${noDev ? escapeHtml(t("devNone")) : vpnUri}</code></div>
+      <div class="panel-head"><div><h3>AmneziaVPN / ${escapeHtml(node.city)}${devLabel}</h3><p class="mono">${escapeHtml(node.host)}</p></div></div>
+      <div class="url-box"><code>${noDev ? escapeHtml(t("devNone")) : escapeHtml(vpnUri)}</code></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="wCopyVpn" ${noDev ? "disabled" : ""}>${t("copyKey")}</button>
-        <button type="button" class="btn btn-outline" id="wQrVpn" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="wCopyVpn" ${noDev ? "disabled" : ""}>${escapeHtml(t("copyKey"))}</button>
+        <button type="button" class="btn btn-outline" id="wQrVpn" ${noDev ? "disabled" : ""}>${escapeHtml(t("showQr"))}</button>
       </div>
     `;
     document.getElementById("wCopyVpn").addEventListener("click", () => copyText(vpnUri));
@@ -846,6 +949,12 @@ function renderReady() {
   } else {
     document.getElementById("readyTitle").textContent = t("readyAwg");
     document.getElementById("readySub").textContent = t("readyAwgSub");
+    if (!state.nodesLoaded && MOCK_DATA.isLive) {
+      if (devBar) devBar.hidden = true;
+      nodeTable.hidden = true;
+      panel.innerHTML = `<p class="muted" style="margin:0">${escapeHtml(t("nodesUnavailable"))}</p>`;
+      return;
+    }
     if (devBar) {
       devBar.hidden = false;
       renderDeviceBar("wizardDevices", renderReady);
@@ -855,11 +964,11 @@ function renderReady() {
     const devLabel = dev ? ` · ${escapeHtml(dev.label)}` : "";
     const noDev = MOCK_DATA.isLive && getDevices().length === 0;
     panel.innerHTML = `
-      <div class="panel-head"><div><h3>AmneziaWG / ${node.city}${devLabel}</h3><p class="mono">${node.host}:${node.awgPort}</p></div></div>
+      <div class="panel-head"><div><h3>AmneziaWG / ${escapeHtml(node.city)}${devLabel}</h3><p class="mono">${escapeHtml(node.host)}:${escapeHtml(node.awgPort)}</p></div></div>
       <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="wDlConf" ${noDev ? "disabled" : ""}>${t("downloadConf")}</button>
-        <button type="button" class="btn btn-outline" id="wCopyConf" ${noDev ? "disabled" : ""}>${t("copyConf")}</button>
-        <button type="button" class="btn btn-outline" id="wQrConf" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
+        <button type="button" class="btn btn-solid" id="wDlConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("downloadConf"))}</button>
+        <button type="button" class="btn btn-outline" id="wCopyConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("copyConf"))}</button>
+        <button type="button" class="btn btn-outline" id="wQrConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("showQr"))}</button>
       </div>
     `;
     document.getElementById("wDlConf").addEventListener("click", () => downloadConf(node, dev));
@@ -888,72 +997,99 @@ function renderDirect() {
   subBody.style.display = "flex";
   subBody.style.flexDirection = "column";
   subBody.style.gap = "14px";
+  const incyDl = DOWNLOADS.incy[state.os] && DOWNLOADS.incy[state.os].primary;
+  const happDl = DOWNLOADS.happ[state.os] && DOWNLOADS.happ[state.os].primary;
+  const amnDl = DOWNLOADS.amnezia[state.os] || DOWNLOADS.amnezia.android;
+  const awgDl = DOWNLOADS.awg[state.os] || DOWNLOADS.awg.android;
+  const dlLinks = [
+    incyDl ? `<a href="${escapeHtml(incyDl.url)}" target="_blank" rel="noopener noreferrer">Incy ${escapeHtml(incyDl.label)} ↗</a>` : "",
+    happDl ? `<a href="${escapeHtml(happDl.url)}" target="_blank" rel="noopener noreferrer">Happ ${escapeHtml(happDl.label)} ↗</a>` : "",
+  ].filter(Boolean).join("");
+
   subBody.innerHTML = `
     <div class="url-box">
-      <code>${ch.url}</code>
-      <button type="button" class="btn btn-solid" id="dCopySub">${t("copyLink")}</button>
+      <code>${escapeHtml(ch.url)}</code>
+      <button type="button" class="btn btn-solid" id="dCopySub">${escapeHtml(t("copyLink"))}</button>
     </div>
     <div class="btn-row">
-      <button type="button" class="btn btn-outline" id="dIncy">${t("openIncy")}</button>
-      <button type="button" class="btn btn-outline" id="dHapp">${t("openHapp")}</button>
-      <button type="button" class="btn btn-outline" id="dQrSub">${t("showQr")}</button>
+      <button type="button" class="btn btn-outline" id="dIncy">${escapeHtml(t("openIncy"))}</button>
+      <button type="button" class="btn btn-outline" id="dHapp">${escapeHtml(t("openHapp"))}</button>
+      <button type="button" class="btn btn-outline" id="dQrSub">${escapeHtml(t("showQr"))}</button>
     </div>
     <div class="dl-line">
-      <span>${t("download")}:</span>
-      <a href="${DOWNLOADS.incy[state.os].primary.url}" target="_blank" rel="noopener noreferrer">Incy GitHub ↗</a>
-      <a href="${DOWNLOADS.happ[state.os].primary.url}" target="_blank" rel="noopener noreferrer">Happ GitHub ↗</a>
+      <span>${escapeHtml(t("download"))}:</span>
+      ${dlLinks}
     </div>
   `;
   subPanel.appendChild(subBody);
 
-  renderDeviceBar("directDevices", renderDirect);
-  renderNodeTable("directNodes", renderDirect);
+  const directDevEl = document.getElementById("directDevices");
+  const directNodesEl = document.getElementById("directNodes");
+  const directAltEl = document.getElementById("directAltGrid");
+  if (!state.nodesLoaded && MOCK_DATA.isLive) {
+    if (directDevEl) directDevEl.hidden = true;
+    if (directNodesEl) directNodesEl.hidden = true;
+    directAltEl.innerHTML = `<div class="panel" style="grid-column:1/-1"><p class="muted" style="margin:0">${escapeHtml(t("nodesUnavailable"))}</p></div>`;
+  } else {
+    if (directDevEl) directDevEl.hidden = false;
+    if (directNodesEl) directNodesEl.hidden = false;
+    renderDeviceBar("directDevices", renderDirect);
+    renderNodeTable("directNodes", renderDirect);
 
-  document.getElementById("directAltGrid").innerHTML = `
-    <div class="panel">
-      <div><h3>AmneziaVPN / ${node.city}${devLabel}</h3><p>${t("amneziaDesc")}</p></div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="dCopyVpn" ${noDev ? "disabled" : ""}>${t("copyKey")}</button>
-        <button type="button" class="btn btn-outline" id="dQrVpn" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
+    const amnLinks = [
+      amnDl && amnDl.primary ? `<a href="${escapeHtml(amnDl.primary.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(amnDl.primary.label)} ↗</a>` : "",
+      amnDl && amnDl.secondary ? `<a href="${escapeHtml(amnDl.secondary.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(amnDl.secondary.label)} ↗</a>` : "",
+    ].filter(Boolean).join("");
+    const awgLinks = [
+      awgDl && awgDl.primary ? `<a href="${escapeHtml(awgDl.primary.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(awgDl.primary.label)} ↗</a>` : "",
+      awgDl && awgDl.secondary ? `<a href="${escapeHtml(awgDl.secondary.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(awgDl.secondary.label)} ↗</a>` : "",
+    ].filter(Boolean).join("");
+
+    directAltEl.innerHTML = `
+      <div class="panel">
+        <div><h3>AmneziaVPN / ${escapeHtml(node.city)}${devLabel}</h3><p>${escapeHtml(t("amneziaDesc"))}</p></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-solid" id="dCopyVpn" ${noDev ? "disabled" : ""}>${escapeHtml(t("copyKey"))}</button>
+          <button type="button" class="btn btn-outline" id="dQrVpn" ${noDev ? "disabled" : ""}>${escapeHtml(t("showQr"))}</button>
+        </div>
+        <div class="dl-line"><span>${escapeHtml(t("download"))}:</span>${amnLinks}</div>
       </div>
-      <div class="dl-line">
-        <span>${t("download")}:</span>
-        <a href="https://github.com/amnezia-vpn/amnezia-client/releases" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <a href="https://play.google.com/store/apps/details?id=org.amnezia.vpn" target="_blank" rel="noopener noreferrer">Google Play ↗</a>
+      <div class="panel">
+        <div><h3>AmneziaWG / ${escapeHtml(node.city)}${devLabel}</h3><p>${escapeHtml(t("awgDesc"))}</p></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-solid" id="dDlConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("downloadConf"))}</button>
+          <button type="button" class="btn btn-outline" id="dCopyConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("copy"))}</button>
+          <button type="button" class="btn btn-outline" id="dQrConf" ${noDev ? "disabled" : ""}>${escapeHtml(t("showQr"))}</button>
+        </div>
+        <div class="dl-line"><span>${escapeHtml(t("download"))}:</span>${awgLinks}</div>
       </div>
-    </div>
-    <div class="panel">
-      <div><h3>AmneziaWG / ${node.city}${devLabel}</h3><p>${t("awgDesc")}</p></div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-solid" id="dDlConf" ${noDev ? "disabled" : ""}>${t("downloadConf")}</button>
-        <button type="button" class="btn btn-outline" id="dCopyConf" ${noDev ? "disabled" : ""}>${t("copy")}</button>
-        <button type="button" class="btn btn-outline" id="dQrConf" ${noDev ? "disabled" : ""}>${t("showQr")}</button>
-      </div>
-      <div class="dl-line">
-        <span>${t("download")}:</span>
-        <a href="https://github.com/amnezia-vpn/amneziawg-android/releases" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <a href="https://play.google.com/store/apps/details?id=org.amnezia.awg" target="_blank" rel="noopener noreferrer">Google Play ↗</a>
-      </div>
-    </div>
-  `;
+    `;
+    document.getElementById("dCopyVpn").addEventListener("click", () => copyText(vpnUri));
+    document.getElementById("dQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}${dev ? " / " + dev.label : ""}`, vpnUri));
+    document.getElementById("dDlConf").addEventListener("click", () => downloadConf(node, dev));
+    document.getElementById("dCopyConf").addEventListener("click", () => copyText(buildAwgConf(node, dev)));
+    document.getElementById("dQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}${dev ? " / " + dev.label : ""}`, buildAwgConf(node, dev)));
+  }
 
   document.getElementById("dCopySub").addEventListener("click", () => copyText(ch.url));
   document.getElementById("dIncy").addEventListener("click", () => {
-    const target = MOCK_DATA.incyDeepLink || `incy://add/${ch.url}`;
+    if (!isSafeHttpsUrl(ch.url) && !String(MOCK_DATA.incyDeepLink || "").startsWith("incy://")) {
+      showToast(t("copyFailed"));
+      return;
+    }
+    const target = MOCK_DATA.incyDeepLink && String(MOCK_DATA.incyDeepLink).startsWith("incy://")
+      ? MOCK_DATA.incyDeepLink
+      : `incy://add/${ch.url}`;
     if (MOCK_DATA.isLive) window.location.href = target;
     else copyText(target, "Demo: incy://add/...");
   });
   document.getElementById("dHapp").addEventListener("click", () => {
+    if (!isSafeHttpsUrl(ch.url)) { showToast(t("copyFailed")); return; }
     const target = `happ://add/${ch.url}`;
     if (MOCK_DATA.isLive) window.location.href = target;
     else copyText(target, "Demo: happ://add/...");
   });
   document.getElementById("dQrSub").addEventListener("click", () => openQr(`Incy / Happ / ${ch.label}`, ch.url));
-  document.getElementById("dCopyVpn").addEventListener("click", () => copyText(vpnUri));
-  document.getElementById("dQrVpn").addEventListener("click", () => openQr(`AmneziaVPN / ${node.city}${dev ? " / " + dev.label : ""}`, vpnUri));
-  document.getElementById("dDlConf").addEventListener("click", () => downloadConf(node, dev));
-  document.getElementById("dCopyConf").addEventListener("click", () => copyText(buildAwgConf(node, dev)));
-  document.getElementById("dQrConf").addEventListener("click", () => openQr(`AmneziaWG / ${node.city}${dev ? " / " + dev.label : ""}`, buildAwgConf(node, dev)));
 }
 
 function applyLang() {
@@ -966,8 +1102,16 @@ function applyLang() {
     b.classList.toggle("active", b.dataset.lang === state.lang);
   });
   const exp = MOCK_DATA.expiresAt === "unlimited" ? t("unlimited") : `${t("until")} ${MOCK_DATA.expiresAt}`;
-  document.getElementById("directExpiry").textContent = exp;
-  document.getElementById("welcomeStatus").textContent = MOCK_DATA.expiresAt === "unlimited" ? `ACTIVE / ${t("unlimited").toUpperCase()}` : `ACTIVE / ${MOCK_DATA.expiresAt}`;
+  const trafficStr = MOCK_DATA.isLive && (MOCK_DATA.usedBytes || MOCK_DATA.totalBytes)
+    ? ` · ${formatBytes(MOCK_DATA.usedBytes)}${MOCK_DATA.totalBytes > 0 ? " / " + formatBytes(MOCK_DATA.totalBytes) : ""}`
+    : "";
+  document.getElementById("directExpiry").textContent = `${exp}${trafficStr}`;
+  const isExp = MOCK_DATA.expiresAt !== "unlimited" && /^\d{4}-\d{2}-\d{2}$/.test(MOCK_DATA.expiresAt) && new Date(MOCK_DATA.expiresAt + "T23:59:59Z") < new Date();
+  document.getElementById("welcomeStatus").textContent = state.loadError
+    ? "UNAVAILABLE"
+    : isExp
+      ? t("statusExpired")
+      : (MOCK_DATA.expiresAt === "unlimited" ? `ACTIVE / ${t("unlimited").toUpperCase()}` : `ACTIVE / ${MOCK_DATA.expiresAt}`);
   renderOsGrid();
   renderClientGrid();
   if (state.slide === 3) renderReady();
@@ -980,7 +1124,8 @@ async function tryLoadFromGistHash() {
   const params = new URLSearchParams(hash);
   const gistId = params.get("g") || "";
   const userToken = params.get("t") || "";
-  const owner = params.get("u") || "borichdev";
+  const ownerRaw = params.get("u") || "borichdev";
+  const owner = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(ownerRaw) ? ownerRaw : "borichdev";
   const hasGist = /^[a-f0-9]{16,40}$/i.test(gistId);
   const hasToken = /^[a-f0-9]{16,64}$/i.test(userToken);
   if (!hasGist && !hasToken) return false;
@@ -992,17 +1137,18 @@ async function tryLoadFromGistHash() {
   let loaded = false;
   let portalApiLoaded = false;
 
-  // 1. If we have a token, hydrate real nodes/AWG/VPN keys from Workers API
+  // 1. If we have a token, hydrate real nodes/AWG/VPN keys from Personal Cloud API
   if (hasToken) {
     try {
       const apiUrl = `${workersBase}/api/portal/${encodeURIComponent(userToken)}`;
-      const apiResp = await fetch(apiUrl, { cache: "no-store" });
+      const apiResp = await fetchWithTimeout(apiUrl, { cache: "no-store" }, 9000);
       if (apiResp.ok) {
         const live = await apiResp.json();
         if (live && Array.isArray(live.nodes) && live.nodes.length) {
           Object.assign(MOCK_DATA, live);
           state.portalApiUrl = apiUrl;
           state.nodeId = live.nodes[0].id;
+          state.nodesLoaded = true;
           syncSelectedDevice();
           loaded = true;
           portalApiLoaded = Array.isArray(live.channels) && live.channels.length > 0;
@@ -1014,23 +1160,24 @@ async function tryLoadFromGistHash() {
   // 2. Ensure GitHub Gist title & channel are set when #g= is present
   if (hasGist) {
     try {
-      const resp = await fetch(`${rawUrl}?t=${Date.now()}`, { cache: "no-store" });
+      const resp = await fetchWithTimeout(`${rawUrl}?t=${Date.now()}`, { cache: "no-store" }, 8000);
       if (resp.ok) {
         const text = await resp.text();
-        let title = MOCK_DATA.username || "borich.dev vpn";
+        let title = MOCK_DATA.username || "Personal Cloud";
         for (const line of text.split(/\r?\n/)) {
           const m = line.match(/^#profile-title:\s*(.+)$/i);
           if (m) {
             const val = m[1].trim();
             if (val.startsWith("base64:")) {
-              try { title = atob(val.slice(7)); } catch {}
+              try { title = decodeBase64Utf8(val.slice(7)); } catch {}
             } else {
               title = val;
             }
             break;
           }
         }
-        if (!loaded) MOCK_DATA.username = params.get("n") || title;
+        const safeName = String(params.get("n") || "").replace(/[^\w .@+-]/g, "").slice(0, 32);
+        if (!loaded) MOCK_DATA.username = safeName || title;
         MOCK_DATA.isLive = true;
         loaded = true;
       }
@@ -1078,16 +1225,25 @@ async function tryLoadFromGistHash() {
 }
 
 async function tryLoadLiveData() {
-  if (!window.__DATA_URL__ && (await tryLoadFromGistHash())) return;
+  const injectedUrl = (document.body && document.body.dataset && document.body.dataset.apiUrl) || window.__DATA_URL__ || "";
+  if (!injectedUrl && (await tryLoadFromGistHash())) return;
   try {
-    const dataUrl = window.__DATA_URL__ || "data.json";
-    const resp = await fetch(dataUrl, { cache: "no-store" });
-    if (!resp.ok) return;
+    const dataUrl = injectedUrl || "data.json";
+    const resp = await fetchWithTimeout(dataUrl, { cache: "no-store" }, 9000);
+    if (!resp.ok) {
+      if (injectedUrl) {
+        state.loadError = true;
+        MOCK_DATA.isLive = true;
+        state.nodesLoaded = false;
+      }
+      return;
+    }
     const live = await resp.json();
     if (!live || !Array.isArray(live.nodes) || !live.nodes.length) return;
     Object.assign(MOCK_DATA, live);
-    if (window.__DATA_URL__) state.portalApiUrl = window.__DATA_URL__;
+    if (injectedUrl) state.portalApiUrl = injectedUrl;
     state.nodeId = live.nodes[0].id;
+    state.nodesLoaded = true;
     syncSelectedDevice();
     state.channelId = (live.channels && live.channels[0] && live.channels[0].id) || "primary";
     const metaUser = document.getElementById("metaUser");
@@ -1095,12 +1251,15 @@ async function tryLoadLiveData() {
     const directUser = document.getElementById("directUser");
     if (directUser) directUser.textContent = live.username;
   } catch {
-    // Stay in isolated simulation mode when data.json is absent
+    if (injectedUrl) {
+      state.loadError = true;
+      MOCK_DATA.isLive = true;
+      state.nodesLoaded = false;
+    }
   }
 }
 
 async function init() {
-  await tryLoadLiveData();
   document.querySelectorAll(".lang-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.lang = btn.dataset.lang;
@@ -1141,6 +1300,9 @@ async function init() {
 
   applyLang();
   goToSlide(0);
+  await tryLoadLiveData();
+  if (state.loadError) showToast(t("loadFailed"));
+  applyLang();
 }
 
 init();
