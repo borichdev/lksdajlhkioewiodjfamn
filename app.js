@@ -63,6 +63,7 @@ const OS_LIST = [
 
 const DOWNLOADS = {
   incy: {
+    ios: { primary: { label: "App Store", url: "https://apps.apple.com/app/incy/id6756943388" } },
     android: { primary: { label: "GitHub Releases", url: "https://github.com/INCY-DEV/incy-platforms/releases" } },
     windows: { primary: { label: "GitHub Releases", url: "https://github.com/INCY-DEV/incy-platforms/releases" } },
     linux: { primary: { label: "GitHub Releases", url: "https://github.com/INCY-DEV/incy-platforms/releases" } },
@@ -114,7 +115,7 @@ const CLIENTS_BY_OS = {
   linux: ["incy", "happ", "amnezia", "awg"],
   android: ["incy", "happ", "amnezia", "awg"],
   windows: ["incy", "happ", "amnezia", "awg"],
-  ios: ["awg", "streisand", "v2box", "happ"],
+  ios: ["incy", "awg", "streisand", "v2box", "happ"],
   macos: ["awg", "singbox", "amnezia", "happ"],
 };
 
