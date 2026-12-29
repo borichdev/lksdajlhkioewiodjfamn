@@ -985,7 +985,7 @@ async function tryLoadFromGistHash() {
   const hasToken = /^[a-f0-9]{16,64}$/i.test(userToken);
   if (!hasGist && !hasToken) return false;
 
-  const workersBase = "https://sub-mirror.bor-tutolmin.workers.dev";
+  const workersBase = "https://sub-mirror.rxa7aba57295ae.workers.dev";
   const rawUrl = hasGist
     ? `https://gist.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(gistId)}/raw/sub.txt`
     : "";
