@@ -120,7 +120,7 @@ const CLIENTS_BY_OS = {
 };
 
 const CLIENT_META = {
-  incy: { name: "Incy", mode: "sub", descKey: "incyDesc", iosWarn: false },
+  incy: { name: "Incy", mode: "sub", descKey: "incyDesc", iosWarn: true },
   happ: { name: "Happ", mode: "sub", descKey: "happDesc", iosWarn: true },
   streisand: { name: "Streisand", mode: "sub", descKey: "streisandDesc", iosWarn: false },
   v2box: { name: "V2Box", mode: "sub", descKey: "v2boxDesc", iosWarn: false },
